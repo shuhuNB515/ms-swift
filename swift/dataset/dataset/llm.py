@@ -10,7 +10,8 @@ from swift.template import split_str_parts_by
 from ..preprocessor import (AlpacaPreprocessor, ClsGenerationPreprocessor, ClsPreprocessor, MessagesPreprocessor,
                             ResponsePreprocessor, RowPreprocessor, TextGenerationPreprocessor)
 from ..preprocessor.decision import (ClefPreprocessor, DecisionAugmentConfig, JevPreprocessor, KevPreprocessor,
-                                     LayaPreprocessor, OmniJevPreprocessor, ScoringPreprocessor, StartLuxPreprocessor)
+                                     LayaPreprocessor, OmniJevPreprocessor, ScoringPreprocessor, StartLuxPreprocessor,
+                                     SweDecisionPreprocessor)
 from ..register import DatasetMeta, SubsetDataset, register_dataset
 
 
@@ -1035,9 +1036,10 @@ class OpenJevPreprocessor(ScoringPreprocessor):
             return target
 
         if isinstance(self.delegate, JevPreprocessor):
-            canonical = self.delegate.default_options(kind)
-            if canonical is not None:
-                return self._reorder_target(options, target, canonical)
+            # The delegate resolves score options to the record's own arity (3-6 levels), so the
+            # target is already aligned; only noul is rendered on the fixed [false, true] slots.
+            if kind == 'noul':
+                return self._reorder_target(options, target, self.delegate.default_options(kind))
             return target
 
         if isinstance(self.delegate, ClefPreprocessor):
@@ -1129,3 +1131,24 @@ for _model, _delegate in _open_jev_delegates.items():
                 split=['train'],
                 preprocess_func=OpenJevPreprocessor(_delegate()),
                 tags=['decision', _model]))
+
+# SWE-Decision: one hub config, so the `routing` / `programming` subsets filter the `task` column.
+# The hub id resolves to the meta registered last for it, and that must be the train split.
+for _name, _split in [('swe_decision_val', ['validation']), ('swe_decision_test', ['test']),
+                      ('swe_decision', ['train'])]:
+    register_dataset(
+        DatasetMeta(
+            dataset_name=_name,
+            ms_dataset_id='uchicagobooth/SWE-Decision',
+            hf_dataset_id='uchicagobooth/SWE-Decision',
+            subsets=[
+                SubsetDataset('default'),
+                SubsetDataset('routing', preprocess_func=SweDecisionPreprocessor(task='routing'), is_weak_subset=True),
+                SubsetDataset(
+                    'programming', preprocess_func=SweDecisionPreprocessor(task='programming'), is_weak_subset=True),
+            ],
+            split=_split,
+            preprocess_func=SweDecisionPreprocessor(),
+            tags=['decision'],
+            help='15 GiB compressed: use --streaming true; a #N budget bounds the rows read only when streaming.',
+            huge_dataset=True))

@@ -18,6 +18,7 @@ from swift.infer_engine.protocol import ChatCompletionResponse, RolloutInferRequ
 from swift.metrics import Metric
 from swift.utils import (get_torch_device, is_trl_available, is_vllm_ascend_available, is_vllm_available,
                          is_vllm_kunlun_available, is_vllm_metax_available, synchronize)
+from swift.utils.import_utils import ensure_vllm_metax_patch
 from .utils import (broadcast_tensor_for_vllm_weight_sync, format_host_for_url, is_valid_ipv6_address,
                     peft_config_to_dict, resolve_hostname)
 
@@ -32,7 +33,7 @@ if is_vllm_available():
         from vllm_kunlun.distributed.py_kunlun_communicator import PyKunlunCommunicator as PyNcclCommunicator  # noqa
 
     if is_vllm_metax_available():
-        import vllm_metax.patch
+        ensure_vllm_metax_patch()
 
 if is_trl_available():
     import trl
@@ -224,6 +225,7 @@ class VLLMClient(VLLMInferClient):
             raise ValueError('group_port must be int or list of length num_servers')
 
         self.pynccl_comms = []
+        self.lora_dtype = None
 
     def init_communicator(self, device: Union[int, str] = 0):
         self.pynccl_comms = []
@@ -530,6 +532,7 @@ class VLLMClient(VLLMInferClient):
         self.enable_multi_turn = result.get('enable_multi_turn', False)
         self.use_gym_env = result.get('use_gym_env', False)
         self.enable_lora = result.get('enable_lora', False)
+        self.lora_dtype = result.get('lora_dtype')
         return result
 
     def get_model_state_keys(self):

@@ -640,7 +640,10 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
 
     sequence_parallel: bool = False
     context_parallel_size: int = 1
-    cp_comm_type: Optional[Union[str, List[str]]] = None
+    # List[str] first: transformers' HfArgumentParser probes isinstance(None, __args__[1]) on a
+    # 3-way Union and dies on a subscripted generic there; with str second the field parses as
+    # a single str (the broadcast form mcore accepts), same as legacy's Union[str, dict, None] fix.
+    cp_comm_type: Optional[Union[List[str], str]] = None
     cp_partition_mode: Literal['zigzag', 'contiguous'] = 'zigzag'
     sequence_packing_scheduler: Optional[Literal['dp_balanced', 'default_dynamic_cp']] = None
     tp_comm_overlap: bool = False
@@ -782,6 +785,9 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 old_args = json.load(f)
             keys = list(f.name for f in fields(MegatronTunerMixin))
             keys += ['mcore_model', 'task_type', 'num_labels', 'bridge_backend']
+            # MTP shape is part of the checkpoint's structure: a run with mtp_num_layers=0 saves no MTP
+            # weights, so re-deriving 'auto' from the HF config makes conversion demand missing keys.
+            keys += ['mtp_num_layers', 'mtp_shared_weights']
             for key in keys:
                 old_value = old_args.get(key)
                 if old_value is not None:
@@ -901,7 +907,7 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 raise ValueError(f'Model: {self.model} is not supported.')
         self._init_teacher_model()
         if self.apply_wd_to_qk_layernorm and self.model_type not in {
-                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp'
+                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'
         }:
             raise ValueError(f'apply_wd_to_qk_layernorm is only supported for {self.model_type} ')
         if self.pipeline_model_parallel_size == 1 and (self.decoder_first_pipeline_num_layers is not None
@@ -928,7 +934,8 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 logger.warning('apex is not installed, so gradient accumulation fusion is disabled.')
                 self.gradient_accumulation_fusion = False
         self.callbacks += ['print', 'default_flow']
-        self.callbacks += self.report_to
+        # `report_to none` disables reporters (as in the HF trainer); it is not a callback name.
+        self.callbacks += [r for r in self.report_to if r and r != 'none']
         if self.save_total_limit is not None:
             if self.async_save:
                 raise ValueError('async_save is not supported with save_total_limit.')

@@ -1206,6 +1206,13 @@ _cached_reverse_renamings = None
 # HF checkpoint keys. Other MoE families (Qwen2/3-MoE, Mixtral, ...) keep fused
 # runtime tensors for the existing MoE weight-loader patch.
 _VLLM_CHECKPOINT_STYLE_PACKED_MOE_MODEL_TYPES = frozenset({'nemotron_h'})
+_CONVERSION_MODEL_TYPE_ALIASES = {
+    'qwen3_5': 'qwen3_5_text',
+    'qwen3_5_moe': 'qwen3_5_moe_text',
+    'qwen4': 'qwen4_text',
+    'qwen4_moe': 'qwen4_moe_text',
+    'qwen4_exp': 'qwen4_exp_text',
+}
 
 
 def _build_reverse_renamings(model):
@@ -1223,17 +1230,36 @@ def _build_reverse_renamings(model):
     except ImportError:
         return None
 
+    # An attached list is authoritative even when empty; the alias holds text-model rules.
     weight_conversions = getattr(model, '_weight_conversions', None)
+    attached = weight_conversions is not None
     if weight_conversions is None:
-        try:
-            from transformers.conversion_mapping import get_model_conversion_mapping
-            weight_conversions = get_model_conversion_mapping(model, add_legacy=False)
-        except Exception:
-            return None
+        model_type = getattr(getattr(model, 'config', None), 'model_type', None)
+        alias = _CONVERSION_MODEL_TYPE_ALIASES.get(model_type)
+        if alias is not None:
+            try:
+                from transformers.conversion_mapping import get_checkpoint_conversion_mapping
+                weight_conversions = get_checkpoint_conversion_mapping(alias)
+            except Exception:
+                weight_conversions = None
+        if not weight_conversions:
+            try:
+                from transformers.conversion_mapping import get_model_conversion_mapping
+                weight_conversions = get_model_conversion_mapping(model, add_legacy=False)
+            except Exception:
+                return None
     if not weight_conversions:
         return None
 
     renamings = [c for c in weight_conversions if isinstance(c, WeightRenaming)]
+    if attached:
+        # Only reverse renamings actually exercised at load. The DeepSpeed ZeRO-3 path
+        # (transformers integrations/deepspeed.py) attaches the FULL unfiltered mapping,
+        # including no-op sub-module rules whose forward source never matched the checkpoint
+        # (was_used False); reversing those corrupts runtime names that already equal the
+        # checkpoint names vLLM expects (B-002 gemma4 double ``model.``). Mirrors transformers'
+        # own was_used filter in core_model_loading.convert_and_load_state_dict_in_model.
+        renamings = [c for c in renamings if c.was_used()]
     if not renamings:
         return None
 

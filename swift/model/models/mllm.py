@@ -408,9 +408,11 @@ register_model(
         MLLMModelType.mimo_v2, [
             ModelGroup([
                 Model('XiaomiMiMo/MiMo-V2.5', 'XiaomiMiMo/MiMo-V2.5'),
+            ], TemplateType.mimo_v2),
+            ModelGroup([
                 Model('XiaomiMiMo/MiMo-V2.6-Flash-RL', 'XiaomiMiMo/MiMo-V2.6-Flash-RL'),
                 Model('XiaomiMiMo/MiMo-V2.6-Pro-RL', 'XiaomiMiMo/MiMo-V2.6-Pro-RL'),
-            ], TemplateType.mimo_v2)
+            ], TemplateType.mimo_v2_6),
         ],
         MimoV2Loader,
         model_arch=ModelArch.mimo_v2,
@@ -437,6 +439,21 @@ register_model(
         template=TemplateType.muse_glimmer,
         model_arch=ModelArch.muse_glimmer,
         architectures=['MuseGlimmerForConditionalGeneration'],
+        requires=['transformers>=5.15'],
+        tags=['vision', 'video']))
+
+# 1.5 shares the architecture but owns a different chat protocol, so it gets its own template.
+# Keep 1.0 as the single reverse-lookup owner for unnamed checkpoints (architectures=[]).
+register_model(
+    ModelMeta(
+        MLLMModelType.muse_glimmer_1_5,
+        [ModelGroup([
+            Model('meta-models/Muse-Glimmer-1.5-30B', 'meta-models/Muse-Glimmer-1.5-30B'),
+        ])],
+        MuseGlimmerLoader,
+        template=TemplateType.muse_glimmer_1_5,
+        model_arch=ModelArch.muse_glimmer,
+        architectures=[],
         requires=['transformers>=5.15'],
         tags=['vision', 'video']))
 
